@@ -1,0 +1,109 @@
+[
+  {
+    "name": "Open and update personal profile", 
+    "viewport": "mobile",
+    "covers": ["account name opens profile page", "editable display name", "read-only sign-in email", "date of birth persistence", "password provider guidance"],
+    "description": "Verifies the account name opens a profile page and editable profile details persist for the signed-in user.",
+    "steps": ["Sign in to Expense Tracker", "Tap the account name beside the logout control", "Change the display name and date of birth", "Save the profile", "Reopen the profile page"],
+    "expected": "The updated display name and date of birth remain visible, while the sign-in email remains read-only and password guidance identifies the external sign-in provider."
+  },
+  {
+    "name": "Record multiple expenses for one selected date",
+    "sanity": true,
+    "viewport": "mobile",
+    "covers": [
+      "multi-entry expense form",
+      "shared selected date",
+      "per-entry date and exact time",
+      "per-entry category sub-category amount and remarks",
+      "automatic daily total",
+      "batch persistence after save",
+      "Fetch Data displays the saved expense time"
+    ],
+    "description": "Verifies several entries can be recorded for one date and each entry persists independently.",
+    "steps": [
+      "Open Record Data",
+      "Choose a date in the past",
+      "Add two entries with different categories, sub-categories, amounts and remarks",
+      "Check the automatically calculated total",
+      "Save all entries and open Fetch Data"
+    ],
+    "expected": "All entries are saved under the selected date with their own details, and the displayed total equals the sum of entered amounts."
+  },
+  {
+    "name": "Reject invalid expense amounts",
+    "viewport": "mobile",
+    "covers": [
+      "amount validation",
+      "user-visible validation message",
+      "no invalid record saved"
+    ],
+    "description": "Verifies that an entry with a zero or invalid amount cannot be saved.",
+    "steps": [
+      "Open Record Data",
+      "Add an entry and enter zero as its amount",
+      "Submit Save all entries"
+    ],
+    "expected": "A validation message appears and no batch is saved."
+  },
+  {
+    "name": "Create custom categories and sub-categories with searchable icons",
+    "viewport": "mobile",
+    "covers": [
+      "custom category creation",
+      "custom sub-category creation",
+      "searchable icon picker",
+      "icon persistence"
+    ],
+    "description": "Checks that users can search an icon and save it for a new category or sub-category.",
+    "steps": [
+      "Open the category picker and add a category named Sports",
+      "Search for Trophy and select it",
+      "Add a sub-category under the category",
+      "Search for Candy and select it",
+      "Reopen the category and sub-category pickers"
+    ],
+    "expected": "New categories and sub-categories can use their chosen icons and the selections remain visible when pickers reopen."
+  },
+  {
+    "name": "Convert between available world currencies",
+    "viewport": "desktop",
+    "covers": [
+      "world currency selector",
+      "live exchange rates",
+      "conversion in both directions",
+      "saved currency preference"
+    ],
+    "description": "Verifies currency conversion and the saved display currency preference.",
+    "steps": [
+      "Open the currency selector",
+      "Choose INR and note the total",
+      "Choose another currency with an available rate",
+      "Reload the app"
+    ],
+    "expected": "Supported currencies convert consistently and the selected display currency preference persists."
+  },
+  {
+    "name": "Generate converted charts and export a report",
+    "viewport": "desktop",
+    "covers": [
+      "overview spending charts",
+      "reporting periods",
+      "category totals",
+      "subcategory totals",
+      "CSV headers and fields in separate columns with each expense on its own row",
+      "Date & Time export uses the saved user-entered time rather than the backend creation timestamp"
+    ],
+    "description": "Checks reporting periods and exports reflect the selected currency and date range.",
+    "setup": [
+      "Create expense records in at least two categories and different dates."
+    ],
+    "steps": [
+      "Choose a currency with an available rate",
+      "Open Overview and inspect charts",
+      "Open Reports and change reporting periods",
+      "Download the report CSV"
+    ],
+    "expected": "Charts, totals, tables, and CSV values match the selected reporting period and currency."
+  }
+]
