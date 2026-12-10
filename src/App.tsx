@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, auth } from '@appdeploy/client';
+import * as XLSX from 'xlsx';
 import {
   CircleDollarSign,
   LayoutDashboard,
@@ -7,6 +8,7 @@ import {
   FileSpreadsheet,
   Pencil,
   Download,
+  Upload,
   Trash2,
   Search,
   LogOut,
@@ -38,11 +40,12 @@ type Expense = {
   currency?: string;
   remarks: string;
   createdAt?: string;
+  type?: 'expense' | 'income';
 };
 type Page = 'dashboard' | 'record' | 'show' | 'modify' | 'reports' | 'quickview' | 'profile';
 const currentTime = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-type BatchEntry = { date: string; time: string; category: string; subCategory: string; amount: string; remarks: string };
-const newBatchEntry = (date = today()): BatchEntry => ({ date, time: currentTime(), category: 'Food', subCategory: 'Groceries', amount: '', remarks: '' });
+type BatchEntry = { date: string; time: string; category: string; subCategory: string; amount: string; remarks: string; type: 'expense' | 'income'; currency?: string };
+const newBatchEntry = (date = today(), type: 'expense' | 'income' = 'expense'): BatchEntry => ({ date, time: currentTime(), category: 'Food', subCategory: 'Groceries', amount: '', remarks: '', type });
 const DEFAULT_CATS: Record<string, string[]> = {
   Food: ['Groceries', 'Restaurants', 'Coffee'],
   Housing: ['Rent', 'Utilities'],
@@ -126,6 +129,7 @@ export default function App() {
     [batchRows, setBatchRows] = useState<BatchEntry[]>([newBatchEntry()]),
     batchEndRef = useRef<HTMLDivElement | null>(null),
     [profileName, setProfileName] = useState(''),
+    [contactEmail, setContactEmail] = useState(''),
     [profileDob, setProfileDob] = useState(''),
     [profileSaving, setProfileSaving] = useState(false),
     [loading, setLoading] = useState(true),
@@ -134,6 +138,7 @@ export default function App() {
     [err, setErr] = useState(''),
     [query, setQuery] = useState(''),
     [category, setCategory] = useState('All categories'),
+    [kindFilter, setKindFilter] = useState<'all' | 'expense' | 'income'>('all'),
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [menu, setMenu] = useState(false),
@@ -339,6 +344,7 @@ export default function App() {
           try {
             const profile = await api.get('/api/profile');
             setProfileName(profile.data.profile?.displayName || u.name || u.email?.split('@')[0] || '');
+            setContactEmail(profile.data.profile?.contactEmail || u.email || '');
             setProfileDob(profile.data.profile?.dateOfBirth || '');
             await load();
           } catch {
@@ -370,6 +376,7 @@ export default function App() {
             )
               .toLowerCase()
               .includes(query.toLowerCase()) &&
+            (kindFilter === 'all' || (e.type || 'expense') === kindFilter) &&
             (category === 'All categories' || e.category === category) &&
             (!from || e.date >= from) &&
             (!to || e.date <= to)
@@ -382,18 +389,19 @@ export default function App() {
           const bDateTime = `${b.date}T${resolveExpenseTime(b) || '00:00'}`;
           return bDateTime.localeCompare(aDateTime);
         }),
-    [items, query, category, from, to]
+    [items, query, category, kindFilter, from, to]
   );
-  useEffect(() => { setFetchPage(1); }, [query, category, from, to]);
+  useEffect(() => { setFetchPage(1); }, [query, category, kindFilter, from, to]);
   const totalFetchPages = Math.max(1, Math.ceil(shown.length / fetchPageSize));
   const pageShown = shown.slice((fetchPage - 1) * fetchPageSize, fetchPage * fetchPageSize);
   const firstVisibleRecord = shown.length ? (fetchPage - 1) * fetchPageSize + 1 : 0;
   const lastVisibleRecord = Math.min(fetchPage * fetchPageSize, shown.length);
-  const total = items.reduce((s, e) => s + convertAmount(e.amount, e.currency || 'INR'), 0),
-    month = items
-      .filter(e => e.date.startsWith(today().slice(0, 7)))
-      .reduce((s, e) => s + convertAmount(e.amount, e.currency || 'INR'), 0),
-    name = user?.name || user?.email?.split('@')[0] || 'there';
+  const expenseItems = items.filter(e => (e.type || 'expense') === 'expense');
+  const incomeItems = items.filter(e => e.type === 'income');
+  const total = expenseItems.reduce((s, e) => s + convertAmount(e.amount, e.currency || 'INR'), 0);
+  const incomeTotal = incomeItems.reduce((s, e) => s + convertAmount(e.amount, e.currency || 'INR'), 0);
+  const month = expenseItems.filter(e => e.date.startsWith(today().slice(0, 7))).reduce((s, e) => s + convertAmount(e.amount, e.currency || 'INR'), 0);
+  const name = profileName || user?.name || user?.email?.split('@')[0] || 'there';
   const viewRange = useMemo(() => {
     let start: Date;
     let end: Date;
@@ -417,7 +425,7 @@ export default function App() {
     const key = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
     return { from: key(start), to: key(end) };
   }, [reportViewBy, reportDate, reportMonth, reportQuarter, reportYear]);
-  const viewItems = useMemo(() => items.filter(item => item.date >= viewRange.from && item.date <= viewRange.to), [items, viewRange]);
+  const viewItems = useMemo(() => expenseItems.filter(item => item.date >= viewRange.from && item.date <= viewRange.to), [expenseItems, viewRange]);
   const viewTotal = viewItems.reduce((sum, item) => sum + convertAmount(item.amount, item.currency || 'INR'), 0);
   const viewCategoryTotals = useMemo(() => Object.entries(viewItems.reduce<Record<string, number>>((totals, item) => { totals[item.category] = (totals[item.category] || 0) + convertAmount(item.amount, item.currency || 'INR'); return totals; }, {})).sort((a, b) => b[1] - a[1]), [viewItems, currency, exchangeRates]);
   const viewSubcategoryTotals = useMemo(() => Object.entries(viewItems.reduce<Record<string, number>>((totals, item) => { const key = item.category + '||' + item.subCategory; totals[key] = (totals[key] || 0) + convertAmount(item.amount, item.currency || 'INR'); return totals; }, {})).sort((a, b) => b[1] - a[1]), [viewItems, currency, exchangeRates]);
@@ -430,13 +438,9 @@ export default function App() {
       start = new Date(y, m - 1, 1);
       end = new Date(y, m, 0);
     } else if (quickViewBy === 'Quarter') {
-      const firstMonth = (Number(quickViewQuarter) - 1) * 3 + 3;
+      const firstMonth = (Number(quickViewQuarter) - 1) * 3;
       start = new Date(year, firstMonth, 1);
-      if (Number(quickViewQuarter) === 4) start = new Date(year + 1, 0, 1);
-      end = Number(quickViewQuarter) === 4 ? new Date(year + 1, 3, 0) : new Date(year, firstMonth + 3, 0);
-      if (Number(quickViewQuarter) === 1) { start = new Date(year, 3, 1); end = new Date(year, 6, 0); }
-      if (Number(quickViewQuarter) === 2) { start = new Date(year, 6, 1); end = new Date(year, 9, 0); }
-      if (Number(quickViewQuarter) === 3) { start = new Date(year, 9, 1); end = new Date(year, 12, 0); }
+      end = new Date(year, firstMonth + 3, 0);
     } else if (quickViewBy === 'Half-Year') {
       if (quickViewHalf === '1') { start = new Date(year, 3, 1); end = new Date(year, 9, 0); }
       else { start = new Date(year, 9, 1); end = new Date(year + 1, 3, 0); }
@@ -447,7 +451,7 @@ export default function App() {
     const key = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
     return { from: key(start), to: key(end) };
   }, [quickViewBy, quickViewMonth, quickViewYear, quickViewQuarter, quickViewHalf]);
-  const quickViewItems = useMemo(() => items.filter(item => item.date >= quickViewRange.from && item.date <= quickViewRange.to), [items, quickViewRange]);
+  const quickViewItems = useMemo(() => expenseItems.filter(item => item.date >= quickViewRange.from && item.date <= quickViewRange.to), [expenseItems, quickViewRange]);
   const quickViewTotal = quickViewItems.reduce((sum, item) => sum + convertAmount(item.amount, item.currency || 'INR'), 0);
   const quickViewCategoryTotals = useMemo(() => Object.entries(quickViewItems.reduce<Record<string, number>>((totals, item) => { totals[item.category] = (totals[item.category] || 0) + convertAmount(item.amount, item.currency || 'INR'); return totals; }, {})).sort((a, b) => b[1] - a[1]), [quickViewItems, currency, exchangeRates]);
   useEffect(() => { window.localStorage.setItem('tracker-currency', currency); }, [currency]);
@@ -488,25 +492,30 @@ export default function App() {
     setErr('');
     setNotice('');
     const displayName = profileName.trim();
+    const savedContactEmail = contactEmail.trim();
     if (!displayName || displayName.length > 60) { setErr('Enter a name between 1 and 60 characters.'); return; }
+    if (savedContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(savedContactEmail)) { setErr('Enter a valid contact email address.'); return; }
     if (profileDob && !isValidPastDate(profileDob)) { setErr('Enter a valid date of birth that is not in the future.'); return; }
     setProfileSaving(true);
     try {
-      await api.put('/api/profile', { displayName, dateOfBirth: profileDob });
+      await api.put('/api/profile', { displayName, contactEmail: savedContactEmail, dateOfBirth: profileDob });
       setProfileName(displayName);
+      setContactEmail(savedContactEmail);
       setNotice('Profile updated successfully.');
-      setPage('dashboard');
     } catch {
-      setErr('Could not update your profile. Please try again.');
-    } finally { setProfileSaving(false); }
+      setErr('Could not update your profile. Check the date and email, then try again.');
+    } finally {
+      setProfileSaving(false);
+    }
   }
-  async function signIn() {
+    async function signIn() {
     setLoading(true);
     try {
       const r = await auth.signIn();
       setUser(r.user);
       const profile = await api.get('/api/profile');
       setProfileName(profile.data.profile?.displayName || r.user.name || r.user.email?.split('@')[0] || '');
+      setContactEmail(profile.data.profile?.contactEmail || r.user.email || '');
       setProfileDob(profile.data.profile?.dateOfBirth || '');
       await load();
     } catch (e) {
@@ -546,11 +555,77 @@ export default function App() {
     setPage('modify');
     setErr('');
   }
+  async function importSpreadsheet(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setErr('');
+    setNotice('');
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      if (!sheet) throw new Error('No worksheet found.');
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
+      const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const read = (row: Record<string, unknown>, aliases: string[]) => {
+        const found = Object.entries(row).find(([key]) => aliases.includes(normalize(key)));
+        return found?.[1] ?? '';
+      };
+      const parseDate = (value: unknown) => {
+        if (value instanceof Date && !Number.isNaN(value.getTime())) {
+          return [value.getFullYear(), String(value.getMonth() + 1).padStart(2, '0'), String(value.getDate()).padStart(2, '0')].join('-');
+        }
+        if (typeof value === 'number') {
+          const parts = XLSX.SSF.parse_date_code(value);
+          if (parts) return [parts.y, String(parts.m).padStart(2, '0'), String(parts.d).padStart(2, '0')].join('-');
+        }
+        const text = String(value ?? '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+        const parts = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+        return parts ? [parts[3], parts[2].padStart(2, '0'), parts[1].padStart(2, '0')].join('-') : '';
+      };
+      const imported = rows.map(row => {
+        const rawAmount = String(read(row, ['amount', 'value', 'total']) ?? '').replace(/,/g, '').trim();
+        const rawType = normalize(String(read(row, ['type', 'recordtype', 'transactiontype']) || 'expense'));
+        const rawCurrency = String(read(row, ['currency', 'currencycode']) || '').trim().toUpperCase();
+        const rawTime = read(row, ['time', 'entrytime']);
+        const time = rawTime instanceof Date
+          ? rawTime.toTimeString().slice(0, 5)
+          : typeof rawTime === 'number' && rawTime >= 0 && rawTime < 1
+            ? [String(Math.floor(rawTime * 24)).padStart(2, '0'), String(Math.floor(rawTime * 1440) % 60).padStart(2, '0')].join(':')
+            : String(rawTime || currentTime()).trim().slice(0, 5);
+        return {
+          date: parseDate(read(row, ['date', 'entrydate', 'transactiondate'])),
+          time,
+          category: String(read(row, ['category', 'group']) || '').trim(),
+          subCategory: String(read(row, ['subcategory', 'sourcesubcategory', 'source', 'incomesource', 'detail']) || '').trim(),
+          amount: String(Number(rawAmount) > 0 ? Number(rawAmount) : ''),
+          remarks: String(read(row, ['remarks', 'note', 'description', 'memo']) || '').trim(),
+          type: rawType.startsWith('inc') || rawType === 'credit' || rawType === 'deposit' ? 'income' as const : 'expense' as const,
+          ...( /^[A-Z]{3}$/.test(rawCurrency) ? { currency: rawCurrency } : {}),
+        };
+      }).filter(row => row.date && row.category && row.subCategory && Number(row.amount) > 0);
+      if (!imported.length) {
+        setErr('No valid rows found. Include Date, Category, Source/Sub-category and a positive Amount.');
+        return;
+      }
+      if (imported.length > 100) {
+        setErr('This file has more than 100 valid rows. Import up to 100 entries at a time.');
+        return;
+      }
+      setBatchRows(imported);
+      setBatchDate(imported[0].date);
+      setNotice('Imported ' + imported.length + ' rows. Review them, then choose Save all entries.');
+    } catch {
+      setErr('Could not read this spreadsheet. Use an .xlsx or .csv file with a header row.');
+    } finally {
+      event.target.value = '';
+    }
+  }
   async function saveBatch(ev: React.FormEvent) {
     ev.preventDefault();
     setErr('');
     setNotice('');
-    const entries = batchRows.map(row => ({ date: row.date, time: row.time, category: row.category, subCategory: row.subCategory, amount: Number(row.amount), remarks: row.remarks.trim() }));
+    const entries = batchRows.map(row => ({ type: row.type, date: row.date, time: row.time, category: row.category, subCategory: row.subCategory, amount: Number(row.amount), currency: row.currency, remarks: row.remarks.trim() }));
     if (entries.length < 1 || entries.length > 100 || entries.some(row => !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.time) || !row.category || !row.subCategory || !Number.isFinite(row.amount) || row.amount <= 0)) {
       setErr('Choose a valid date and time, then enter a category, sub-category, and amount greater than zero for every entry. You can save up to 100 entries at once.');
       return;
@@ -559,7 +634,7 @@ export default function App() {
     try {
       await api.post('/api/expenses/batch', { currency, entries });
       await load();
-      setNotice(entries.length + ' expenses recorded across the selected dates.');
+      setNotice(entries.length + ' entries saved across the selected dates.');
       setBatchRows([newBatchEntry()]);
       setPage('show');
     } catch {
@@ -665,8 +740,8 @@ export default function App() {
   function downloadPeriodEntries(entries: Expense[], label: string, start: string, end: string) {
     const quote = (v: string | number) => '"' + String(v).replace(/"/g, '""') + '"';
     const rows: (string | number)[][] = [
-      ['Date & Time', 'Category', 'Sub-category', 'Amount (' + currency + ')', 'Original currency', 'Remarks'],
-      ...entries.map(item => [recordedDateTime(item), item.category, item.subCategory, convertAmount(item.amount, item.currency || 'INR').toFixed(2), item.currency || 'INR', item.remarks || '']),
+      ['Type', 'Date & Time', 'Category', 'Source/Sub-category', 'Amount (' + currency + ')', 'Original currency', 'Remarks'],
+      ...entries.map(item => [item.type || 'expense', recordedDateTime(item), item.category, item.subCategory, convertAmount(item.amount, item.currency || 'INR').toFixed(2), item.currency || 'INR', item.remarks || '']),
       [], ['Period', label], ['From', start], ['To', end], ['Total (' + currency + ')', entries.reduce((sum, item) => sum + convertAmount(item.amount, item.currency || 'INR'), 0).toFixed(2)]
     ];
     const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
@@ -678,8 +753,9 @@ export default function App() {
     const quote = (v: string | number) =>
       '"' + String(v).replace(/"/g, '""') + '"';
     const csv = [
-      ['Date & Time', 'Category', 'Sub-Category', 'Amount (' + currency + ')', 'Remarks'],
+      ['Type', 'Date & Time', 'Category', 'Source/Sub-category', 'Amount (' + currency + ')', 'Remarks'],
       ...shown.map(e => [
+        e.type || 'expense',
         recordedDateTime(e),
         e.category,
         e.subCategory,
@@ -694,7 +770,7 @@ export default function App() {
     );
     const a = document.createElement('a');
     a.href = url;
-    a.download = '$-Tracker-expenses-' + today() + '.csv';
+    a.download = '$-Tracker-' + (kindFilter === 'income' ? 'income' : kindFilter === 'expense' ? 'expenses' : 'records') + '-' + today() + '.csv';
     a.click();
     URL.revokeObjectURL(url);
     setNotice('CSV download started.');
@@ -723,7 +799,7 @@ export default function App() {
               focus.
             </p>
             <ul>
-              <li>✓ Record every expense</li>
+              <li>✓ Record income and expenses</li>
               <li>✓ Edit and review anytime</li>
               <li>✓ Download records to CSV</li>
             </ul>
@@ -813,9 +889,9 @@ export default function App() {
           </button>
         </div>
       </aside>
-      <main className="main">
+      <main className="main" onClick={() => { if (menu) setMenu(false); }}>
         <header className="topbar">
-          <button className="mobile" onClick={() => setMenu(!menu)}>
+          <button className="mobile" onClick={e => { e.stopPropagation(); setMenu(!menu); }}>
             <Menu />
           </button>
           <span>
@@ -841,7 +917,7 @@ export default function App() {
               <form className="panel profile-form" onSubmit={saveProfile}>
                 <div className="profile-avatar"><UserRound size={28}/></div>
                 <label>Display name *<input type="text" maxLength={60} value={profileName} onChange={e => setProfileName(e.target.value)} placeholder="Enter your name" required /></label>
-                <label>Email address <input type="email" value={user?.email || ''} readOnly disabled /><small>Your sign-in email is managed by your sign-in provider and cannot be changed here.</small></label>
+                <label>Contact email<input type="email" value={contactEmail} onChange={e => setContactEmail(e.target.value)} placeholder="name@example.com" /><small>This can be edited independently. It does not change your sign-in email ({user?.email || 'managed by your sign-in provider'}).</small></label>
                 <label>Date of birth <input type="date" max={today()} value={profileDob} onChange={e => setProfileDob(e.target.value)} /><small>Optional. Used only as a profile detail.</small></label>
                 <section className="profile-password-note"><strong>Password</strong><p>This app uses AppDeploy sign-in (such as Google, Apple, or email link). It does not store or manage a separate app password, so password changes must be made with your sign-in provider, if that provider supports passwords.</p></section>
                 {err && <p className="error" role="alert">{err}</p>}
@@ -863,11 +939,11 @@ export default function App() {
                   <Plus /> Record an expense
                 </button>
               </div>
-              <div className="stats">
+              <div className="stats dashboard-stats">
                 <article className="stat featured">
                   <small>TOTAL RECORDED SPEND</small>
                   <h2>{money(total)}</h2>
-                  <p>{items.length} saved records</p>
+                  <p>{expenseItems.length} saved expenses</p>
                 </article>
                 <article className="stat">
                   <small>THIS MONTH</small>
@@ -879,8 +955,10 @@ export default function App() {
                     })}
                   </p>
                 </article>                <article className="stat">
-                  <small>AVERAGE RECORD</small>
-                  <h2>{money(items.length ? total / items.length : 0)}</h2>
+                  <small>TOTAL RECORDED INCOME</small><h2>{money(incomeTotal)}</h2><p>{incomeItems.length} saved income records</p>
+                </article><article className="stat">
+                  <small>AVERAGE EXPENSE</small>
+                  <h2>{money(expenseItems.length ? total / expenseItems.length : 0)}</h2>
                   <p>Per saved expense</p>
                 </article>
               </div>
@@ -973,10 +1051,10 @@ export default function App() {
                         <div>
                           <strong>{e.subCategory}</strong>
                           <small>
-                            {e.category} · {e.date} {e.remarks}
+                            {(e.type || 'expense') === 'income' ? 'Income' : 'Expense'} · {e.category} · {e.date} {e.remarks}
                           </small>
                         </div>
-                        <b>−{money(e.amount)}</b>
+                        <b>{(e.type || 'expense') === 'income' ? '+' : '−'}{money(convertAmount(e.amount, e.currency || 'INR'))}</b>
                       </div>
                     ))
                 )}
@@ -1003,12 +1081,15 @@ export default function App() {
           )}
           {page === 'record' && (
             <>
-              <div className="heading"><div><small>RECORD MULTIPLE TRANSACTIONS</small><h1>Record multiple expenses.</h1><p>Choose a different date for each entry and save them all together.</p></div><button className="secondary" onClick={() => go('show')}>← Back to Fetch Data</button></div>
+              <div className="heading"><div><small>RECORD MULTIPLE TRANSACTIONS</small><h1>Record income and expenses.</h1><p>Add entries one by one or import a spreadsheet, then review and save them together.</p></div><button className="secondary" onClick={() => go('show')}>← Back to Fetch Data</button></div>
               <form className="panel form batch-form" onSubmit={saveBatch}>
                 <p className="batch-date-help">Set the date separately for each expense below. You can enter records from different days in the same session.</p>
-                <div className="batch-title-row"><div><h2>Expense entries</h2><p>Each entry has its own date, category, sub-category, amount and remarks.</p></div><span className="batch-entry-count">{batchRows.length}/100 entries</span></div>
-                <div className="batch-entry-list">{batchRows.map((row, index) => <section className="batch-entry-card" key={index}><div className="batch-entry-heading"><strong>Entry {index + 1}</strong>{batchRows.length > 1 && <button type="button" className="batch-remove" onClick={() => setBatchRows(rows => rows.filter((_, i) => i !== index))}><Trash2 size={15}/> Remove</button>}</div><div className="batch-entry-grid"><label className="batch-entry-date">Date *<input type="date" value={row.date} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, date: e.target.value } : item))} required /></label><label>Time *<input type="time" value={row.time} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, time: e.target.value } : item))} required /></label><label>Category *<button type="button" className="secondary batch-picker-trigger" onClick={() => setBatchPicker({ type: 'category', index })}><span>{(() => { const Icon = (categoryIconNames[row.category] && iconChoices[categoryIconNames[row.category]]) || categoryIcons[row.category] || iconChoices[suggestedIconName(row.category)] || Package; return <Icon size={18}/>; })()} {row.category}</span><span>Choose ▾</span></button></label><label>Sub-category *<button type="button" className="secondary batch-picker-trigger" onClick={() => setBatchPicker({ type: 'subcategory', index })}><span>{(() => { const iconName = subcategoryIconNames[row.subCategory]; const Icon = (iconName && iconChoices[iconName]) || subcategoryIcons[row.subCategory] || iconChoices[suggestedIconName(row.subCategory)] || Package; return <Icon size={18}/>; })()} {row.subCategory}</span><span>Choose ▾</span></button></label><label>Amount ({currency}) *<input type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, amount: e.target.value } : item))} required /></label><label>Remarks (optional)<input type="text" maxLength={500} placeholder="What was this expense for?" value={row.remarks} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, remarks: e.target.value } : item))} /></label></div></section>)}</div>
-                <div ref={batchEndRef} className="batch-add-slot"><button type="button" className="batch-add-next" onClick={() => setBatchRows(rows => [...rows, newBatchEntry(rows[rows.length - 1]?.date || today())])} disabled={batchRows.length >= 100}><span className="batch-add-plus"><Plus size={24}/></span><strong>Add another entry</strong><small>{batchRows.length} of 100 entries added</small></button></div>
+                <div className="batch-title-row"><div><h2>Income and expense entries</h2><p>Set each row as income or expense. Category and source/sub-category are kept with the record.</p></div><span className="batch-entry-count">{batchRows.length}/100 entries</span></div>
+                <div className="batch-entry-list">{batchRows.map((row, index) => <section className="batch-entry-card" key={index}><div className="batch-entry-heading"><strong>Entry {index + 1}</strong>{batchRows.length > 1 && <button type="button" className="batch-remove" onClick={() => setBatchRows(rows => rows.filter((_, i) => i !== index))}><Trash2 size={15}/> Remove</button>}</div><div className="batch-entry-grid"><label className="batch-entry-date">Date *<input type="date" value={row.date} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, date: e.target.value } : item))} required /></label><label>Time *<input type="time" value={row.time} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, time: e.target.value } : item))} required /></label><label>Type *<select value={row.type} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, type: e.target.value as 'income' | 'expense' } : item))}><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Category *<button type="button" className="secondary batch-picker-trigger" onClick={() => setBatchPicker({ type: 'category', index })}><span>{(() => { const Icon = (categoryIconNames[row.category] && iconChoices[categoryIconNames[row.category]]) || categoryIcons[row.category] || iconChoices[suggestedIconName(row.category)] || Package; return <Icon size={18}/>; })()} {row.category}</span><span>Choose ▾</span></button></label><label>{row.type === 'income' ? 'Source *' : 'Sub-category *'}<button type="button" className="secondary batch-picker-trigger" onClick={() => setBatchPicker({ type: 'subcategory', index })}><span>{(() => { const iconName = subcategoryIconNames[row.subCategory]; const Icon = (iconName && iconChoices[iconName]) || subcategoryIcons[row.subCategory] || iconChoices[suggestedIconName(row.subCategory)] || Package; return <Icon size={18}/>; })()} {row.subCategory}</span><span>Choose ▾</span></button></label><label>Amount ({currency}) *<input type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, amount: e.target.value } : item))} required /></label><label>Remarks (optional)<input type="text" maxLength={500} placeholder="What was this expense for?" value={row.remarks} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, remarks: e.target.value } : item))} /></label></div></section>)}</div>
+                <div ref={batchEndRef} className="batch-actions-row">
+                  <button type="button" className="batch-add-next" onClick={() => setBatchRows(rows => [...rows, newBatchEntry(rows[rows.length - 1]?.date || today())])} disabled={batchRows.length >= 100}><span className="batch-add-plus"><Plus size={24}/></span><strong>Add another entry</strong><small>{batchRows.length} of 100 entries added</small></button>
+                  <label className="import-sheet-control"><input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={importSpreadsheet} /><span><Upload size={18}/> Import Excel / CSV</span><small>Imports rows for review before saving</small></label>
+                </div>
                 <div className="batch-summary"><span>{batchRows.length} {batchRows.length === 1 ? 'entry' : 'entries'} · {new Set(batchRows.map(row => row.date).filter(Boolean)).size} {new Set(batchRows.map(row => row.date).filter(Boolean)).size === 1 ? 'date' : 'dates'}</span><strong>Total: {money(batchRows.reduce((sum, row) => sum + (Number(row.amount) > 0 ? Number(row.amount) : 0), 0))}</strong></div>
                 {err && <p className="error" role="alert">{err}</p>}
                 <div className="form-actions"><button type="button" className="secondary" onClick={() => go('show')}>Cancel</button><button type="submit" className="primary" disabled={saving}>{saving ? 'Saving entries…' : 'Save all entries'}</button></div><p className="batch-footnote">The total is calculated automatically across all entries. Each entry is saved separately under its own selected date.</p>
@@ -1208,7 +1289,7 @@ export default function App() {
               </div>
               <div className="download-summary">
                 <div>
-                  <small>TOTAL SPENDING SHOWN</small>
+                  <small>{kindFilter === 'income' ? 'TOTAL INCOME SHOWN' : kindFilter === 'expense' ? 'TOTAL SPENDING SHOWN' : 'TOTAL AMOUNT SHOWN'}</small>
                   <strong>
                     {money(shown.reduce((s, e) => s + convertAmount(e.amount, e.currency || 'INR'), 0))}
                   </strong>
@@ -1236,6 +1317,7 @@ export default function App() {
                       onChange={e => setQuery(e.target.value)}
                     />
                   </label>
+                  <select aria-label="Record type" value={kindFilter} onChange={e => setKindFilter(e.target.value as 'all' | 'expense' | 'income')}><option value="all">Income and expenses</option><option value="income">Income only</option><option value="expense">Expenses only</option></select>
                   <select
                     value={category}
                     onChange={e => setCategory(e.target.value)}
@@ -1267,6 +1349,7 @@ export default function App() {
                     onClick={() => {
                       setQuery('');
                       setCategory('All categories');
+                      setKindFilter('all');
                       setFrom('');
                       setTo('');
                     }}
@@ -1278,6 +1361,7 @@ export default function App() {
                   <table>
                     <thead>
                       <tr>
+                        <th>TYPE</th>
                         <th>DATE &amp; TIME</th>
                         <th>CATEGORY</th>
                         <th>SUB-CATEGORY / REMARKS</th>
@@ -1288,6 +1372,7 @@ export default function App() {
                     <tbody>
                       {pageShown.map(e => (
                         <tr key={e.id}>
+                          <td>{(e.type || 'expense') === 'income' ? 'Income' : 'Expense'}</td>
                           <td><strong>{e.date}</strong><small className="remark">{formatExpenseTime(resolveExpenseTime(e)) || 'Time not recorded'}</small></td>
                           <td>{e.category}</td>
                           <td>
@@ -1380,7 +1465,7 @@ export default function App() {
                   <select value={reportYear} onChange={e => setReportYear(e.target.value)}>{Array.from({length: 21}, (_, i) => new Date().getFullYear() - 10 + i).map(y => <option key={y} value={String(y)}>{y}</option>)}</select>
                 </label>}
                 {reportViewBy === 'Quarter' && <label>Select quarter
-                  <select value={reportQuarter} onChange={e => setReportQuarter(e.target.value)}><option value="1">Q1 (Apr–Jun)</option><option value="2">Q2 (Jul–Sep)</option><option value="3">Q3 (Oct–Dec)</option><option value="4">Q4 (Jan–Mar)</option></select>
+                  <select value={reportQuarter} onChange={e => setReportQuarter(e.target.value)}><option value="1">Q1 (Jan–Mar)</option><option value="2">Q2 (Apr–Jun)</option><option value="3">Q3 (Jul–Sep)</option><option value="4">Q4 (Oct–Dec)</option></select>
                 </label>}
                 <div className="report-range"><small>REPORTING RANGE</small><strong>{viewRange.from} — {viewRange.to}</strong></div>
               </section>
@@ -1411,7 +1496,7 @@ export default function App() {
                   {viewSubcategoryTotals.length ? <div className="table-wrap"><table><thead><tr><th>CATEGORY</th><th>SUB-CATEGORY</th><th className="right">TOTAL ({currency})</th></tr></thead><tbody>{viewSubcategoryTotals.map(([key, amount]) => { const [cat, sub] = key.split('||'); return <tr key={key}><td>{cat}</td><td>{sub}</td><td className="right amount">{money(amount)}</td></tr>; })}</tbody></table></div> : <div className="empty"><p>No sub-category totals to show yet.</p></div>}
                 </section>
               </div>
-              <p className="report-note">Amounts are stored in the currency used when recorded. Display totals, charts, and CSV exports use the selected display currency and available exchange rates. Fiscal quarters run from April through March.</p>
+              <p className="report-note">Amounts are stored in the currency used when recorded. Display totals, charts, and CSV exports use the selected display currency and available exchange rates. Quarter labels follow the calendar year: Q1 January–March through Q4 October–December.</p>
             </>
           )}
           {page === 'quickview' && (
@@ -1431,11 +1516,11 @@ export default function App() {
                   </select>
                 </label>
                 {quickViewBy === 'Month' && <label>Select month<input type="month" value={quickViewMonth} onChange={e => setQuickViewMonth(e.target.value)} /></label>}
-                {quickViewBy !== 'Month' && <label>Select financial year
-                  <select value={quickViewYear} onChange={e => setQuickViewYear(e.target.value)}>{Array.from({length: 21}, (_, i) => new Date().getFullYear() - 10 + i).map(y => <option key={y} value={String(y)}>{y}/{y + 1}</option>)}</select>
+                {quickViewBy !== 'Month' && <label>{quickViewBy === 'Quarter' ? 'Select calendar year' : 'Select financial year'}
+                  <select value={quickViewYear} onChange={e => setQuickViewYear(e.target.value)}>{Array.from({length: 21}, (_, i) => new Date().getFullYear() - 10 + i).map(y => <option key={y} value={String(y)}>{quickViewBy === 'Quarter' ? y : y + '/' + (y + 1)}</option>)}</select>
                 </label>}
                 {quickViewBy === 'Quarter' && <label>Select quarter
-                  <select value={quickViewQuarter} onChange={e => setQuickViewQuarter(e.target.value)}><option value="1">Q1 (Apr–Jun)</option><option value="2">Q2 (Jul–Sep)</option><option value="3">Q3 (Oct–Dec)</option><option value="4">Q4 (Jan–Mar)</option></select>
+                  <select value={quickViewQuarter} onChange={e => setQuickViewQuarter(e.target.value)}><option value="1">Q1 (Jan–Mar)</option><option value="2">Q2 (Apr–Jun)</option><option value="3">Q3 (Jul–Sep)</option><option value="4">Q4 (Oct–Dec)</option></select>
                 </label>}
                 {quickViewBy === 'Half-Year' && <label>Select half-year
                   <select value={quickViewHalf} onChange={e => setQuickViewHalf(e.target.value)}><option value="1">H1 (Apr–Sep)</option><option value="2">H2 (Oct–Mar)</option></select>
@@ -1456,7 +1541,7 @@ export default function App() {
                   : <div className="report-visual-bars rainbow-bars">{quickViewCategoryTotals.map(([label, amount], index) => <div className="report-visual-bar-row" key={label}><div><strong>{label}</strong><b>{money(amount)}</b></div><div className={reportChartType === 'Bar' ? 'report-bar chart-bar-3d' : 'report-line-track chart-line-3d'}><span style={reportChartType === 'Bar' ? {width:(quickViewTotal ? amount/quickViewTotal*100 : 0)+'%', background:['#2563eb', '#0f766e', '#d97706', '#64748b', '#7c3aed', '#0891b2', '#be123c', '#4d7c0f'][index%10]} : {left:(quickViewCategoryTotals.length > 1 ? index/(quickViewCategoryTotals.length-1)*85 : 42)+'%',bottom:(quickViewTotal ? amount/quickViewTotal*85 : 0)+'%', background:['#2563eb', '#0f766e', '#d97706', '#64748b', '#7c3aed', '#0891b2', '#be123c', '#4d7c0f'][index%10]}} /></div></div>)}</div>
                 ) : <div className="empty"><h3>No expenses in this period yet.</h3><p>Choose another month or financial period, or record an expense to see your chart.</p><button className="primary" onClick={() => go('record')}><Plus /> Record an expense</button></div>}
               </section>
-              <p className="report-note">Financial-year periods run from 1 April to 31 March. Download includes database-style columns and one row per expense.</p>
+              <p className="report-note">Quarter periods use calendar years (Q4 October–December); half-year and year periods use the financial year (1 April–31 March). Download includes one row per expense.</p>
             </>
           )}
           <footer>
