@@ -7,6 +7,7 @@ type Input = {
   amount?: number;
   currency?: string;
   remarks?: string;
+  type?: 'expense' | 'income';
 };
 type Expense = {
   date: string;
@@ -16,6 +17,7 @@ type Expense = {
   amount: number;
   currency?: string;
   remarks: string;
+  type?: 'expense' | 'income';
   createdAt: string;
   updatedAt: string;
 };
@@ -33,6 +35,7 @@ function valid(x: Input) {
     typeof x.subCategory === 'string' &&
     x.subCategory.length > 0 &&
     x.subCategory.length <= 80 &&
+    (x.type === undefined || x.type === 'expense' || x.type === 'income') &&
     typeof x.amount === 'number' &&
     Number.isFinite(x.amount) &&
     x.amount > 0 &&
@@ -68,8 +71,8 @@ export const handler = router({
     async ctx => {
       try {
         const table = 'expense_profiles_' + ctx.user!.userId.replace(/[^a-zA-Z0-9_-]/g, '');
-        const [profile] = await db.get<{ displayName: string; dateOfBirth: string }>(table, ['profile'], { consistent: true });
-        return json({ profile: profile ? { displayName: profile.displayName, dateOfBirth: profile.dateOfBirth || '' } : null, email: ctx.user!.email || '' });
+        const [profile] = await db.get<{ displayName: string; dateOfBirth: string; contactEmail?: string }>(table, ['profile'], { consistent: true });
+        return json({ profile: profile ? { displayName: profile.displayName, dateOfBirth: profile.dateOfBirth || '', contactEmail: profile.contactEmail || ctx.user!.email || '' } : null, email: ctx.user!.email || '' });
       } catch (e) {
         console.error('Profile read failed', e);
         return error('Unable to load profile.', 500);
@@ -79,15 +82,26 @@ export const handler = router({
   'PUT /api/profile': [
     requireAuth(),
     async ctx => {
-      const body = (ctx.body || {}) as { displayName?: string; dateOfBirth?: string };
+      const body = (ctx.body || {}) as { displayName?: string; dateOfBirth?: string; contactEmail?: string };
       const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
-      const dateOfBirth = body.dateOfBirth || '';
-      const validDob = !dateOfBirth || (() => { if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateOfBirth)) return false; const [y, m, d] = dateOfBirth.split('-').map(Number); const parsed = new Date(y, m - 1, d); const now = new Date(); const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; return parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d && dateOfBirth <= todayLocal; })();
-      if (!displayName || displayName.length > 60 || !validDob) return error('Enter a valid display name and date of birth.', 400);
+      const dateOfBirth = typeof body.dateOfBirth === 'string' ? body.dateOfBirth : '';
+      const contactEmail = typeof body.contactEmail === 'string' ? body.contactEmail.trim() : '';
+      const validDob = !dateOfBirth || (() => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return false;
+        const [y, m, d] = dateOfBirth.split('-').map(Number);
+        const parsed = new Date(y, m - 1, d);
+        const now = new Date();
+        const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        return parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d && dateOfBirth <= todayLocal;
+      })();
+      const validEmail = !contactEmail || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
+      if (!displayName || displayName.length > 60 || !validDob || !validEmail) {
+        return error('Enter a valid display name, contact email, and date of birth.', 400);
+      }
       try {
         const table = 'expense_profiles_' + ctx.user!.userId.replace(/[^a-zA-Z0-9_-]/g, '');
-        const [old] = await db.get<{ displayName: string; dateOfBirth: string }>(table, ['profile'], { consistent: true });
-        const record = { id: 'profile', displayName, dateOfBirth, updatedAt: new Date().toISOString() };
+        const [old] = await db.get<{ displayName: string; dateOfBirth: string; contactEmail?: string }>(table, ['profile'], { consistent: true });
+        const record = { id: 'profile', displayName, dateOfBirth, contactEmail, updatedAt: new Date().toISOString() };
         if (old) {
           const [ok] = await db.tx.update(table, [{ id: 'profile', record }]);
           if (!ok) return error('Profile was not updated.', 409);
@@ -95,14 +109,14 @@ export const handler = router({
           const [id] = await db.tx.add(table, [record]);
           if (!id) return error('Profile was not saved.', 409);
         }
-        return json({ saved: true, profile: { displayName, dateOfBirth } });
+        return json({ saved: true, profile: { displayName, dateOfBirth, contactEmail } });
       } catch (e) {
         console.error('Profile save failed', e);
         return error('Unable to save profile.', 500);
       }
     },
   ],
-  'GET /api/categories': [
+    'GET /api/categories': [
     requireAuth(),
     async ctx => {
       try {
@@ -153,6 +167,7 @@ export const handler = router({
             id: e.id,
             date: e.date,
             time: e.time,
+            type: e.type || 'expense',
             category: e.category,
             subCategory: e.subCategory,
             amount: e.amount,
@@ -174,12 +189,12 @@ export const handler = router({
     async ctx => {
       const body = (ctx.body || {}) as { currency?: string; entries?: Input[] };
       if (!Array.isArray(body.entries) || body.entries.length < 1 || body.entries.length > 100 || (body.currency !== undefined && (typeof body.currency !== 'string' || !/^[A-Z]{3}$/.test(body.currency)))) return error('Provide between 1 and 100 valid expense entries.', 400);
-      const entries = body.entries.map(entry => ({ ...entry, currency: entry.currency || body.currency || 'INR' }));
+      const entries = body.entries.map(entry => ({ ...entry, currency: entry.currency || body.currency || 'INR', type: entry.type || 'expense' }));
       if (!entries.every(valid)) return error('Every entry needs its own valid date, category, sub-category, and positive amount.', 400);
       try {
         const now = new Date().toISOString();
         const table = tableFor(ctx.user!.userId);
-        const operations = entries.map(entry => db.tx.add(table, [{ date: entry.date!, time: entry.time || '', category: entry.category!, subCategory: entry.subCategory!, amount: entry.amount!, currency: entry.currency || 'INR', remarks: entry.remarks?.trim() || '', createdAt: now, updatedAt: now }]));
+        const operations = entries.map(entry => db.tx.add(table, [{ date: entry.date!, time: entry.time || '', category: entry.category!, subCategory: entry.subCategory!, amount: entry.amount!, currency: entry.currency || 'INR', type: entry.type || 'expense', remarks: entry.remarks?.trim() || '', createdAt: now, updatedAt: now }]));
         const results = await db.transact(operations);
         if (results.some(result => !result[0])) return error('Could not save every expense entry.', 500);
         return json({ saved: true, count: results.length, dates: [...new Set(entries.map(entry => entry.date))] }, 201);
@@ -203,6 +218,7 @@ export const handler = router({
         const record: Expense = {
           date: x.date!,
           time: x.time || '',
+          type: x.type || 'expense',
           category: x.category!,
           subCategory: x.subCategory!,
           amount: x.amount!,
@@ -238,6 +254,7 @@ export const handler = router({
         const record: Expense = {
           date: x.date!,
           time: x.time || '',
+          type: x.type || old.type || 'expense',
           category: x.category!,
           subCategory: x.subCategory!,
           amount: x.amount!,
