@@ -382,9 +382,6 @@ export default function App() {
             (!to || e.date <= to)
         )
         .sort((a, b) => {
-          const aRecorded = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const bRecorded = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          if (aRecorded && bRecorded && aRecorded !== bRecorded) return bRecorded - aRecorded;
           const aDateTime = `${a.date}T${resolveExpenseTime(a) || '00:00'}`;
           const bDateTime = `${b.date}T${resolveExpenseTime(b) || '00:00'}`;
           return bDateTime.localeCompare(aDateTime);
@@ -692,10 +689,6 @@ export default function App() {
   }
   function resolveExpenseTime(item: Expense): string {
     if (item.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.time)) return item.time;
-    if (item.createdAt) {
-      const recorded = new Date(item.createdAt);
-      if (!Number.isNaN(recorded.getTime())) return `${String(recorded.getHours()).padStart(2, '0')}:${String(recorded.getMinutes()).padStart(2, '0')}`;
-    }
     return '';
   }
   function formatExpenseTime(value?: string) {
@@ -889,6 +882,7 @@ export default function App() {
           </button>
         </div>
       </aside>
+      {menu && <button type="button" className="sidebar-backdrop" aria-label="Close navigation menu" onClick={() => setMenu(false)} />}
       <main className="main" onClick={() => { if (menu) setMenu(false); }}>
         <header className="topbar">
           <button className="mobile" onClick={e => { e.stopPropagation(); setMenu(!menu); }}>
