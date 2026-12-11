@@ -1,3 +1,4 @@
+/* Generated using AppDeploy UI skill */
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 @tailwind base;
 @tailwind components;
@@ -1204,4 +1205,10 @@ input:focus, select:focus, textarea:focus { outline: 3px solid #2563eb22; border
   .login > article h2 {
     font-size: 30px;
   }
+}
+
+.sidebar-backdrop { display: none; }
+@media (max-width: 760px) {
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 4; border: 0; padding: 0; background: rgba(15, 23, 42, .38); }
+  .sidebar { z-index: 6; }
 }
