@@ -125,6 +125,7 @@ export default function App() {
     [page, setPage] = useState<Page>('dashboard'),
     [form, setForm] = useState(blank()),
     [editId, setEditId] = useState(''),
+    [editType, setEditType] = useState<'expense' | 'income'>('expense'),
     [batchDate, setBatchDate] = useState(today()),
     [batchRows, setBatchRows] = useState<BatchEntry[]>([newBatchEntry()]),
     batchEndRef = useRef<HTMLDivElement | null>(null),
@@ -560,6 +561,7 @@ export default function App() {
   }
   function edit(e: Expense) {
     setEditId(e.id);
+    setEditType(e.type || 'expense');
     setForm({
       date: e.date,
       time: resolveExpenseTime(e),
@@ -679,7 +681,7 @@ export default function App() {
     }
     setSaving(true);
     try {
-      const data = { ...form, amount, currency, remarks: form.remarks.trim() };
+      const data = { ...form, amount, currency, type: page === 'modify' ? editType : 'expense', remarks: form.remarks.trim() };
       if (page === 'modify' && editId) {
         await api.put('/api/expenses/' + encodeURIComponent(editId), data);
         setNotice('Record updated.');
@@ -1135,7 +1137,7 @@ export default function App() {
                 <h2>
                   {page === 'record'
                     ? 'Expense details'
-                    : 'Edit expense details'}
+                     : 'Edit income or expense details'}
                 </h2>
                 <p>Fields marked * are required.</p>
                 {picker && (
@@ -1220,6 +1222,15 @@ export default function App() {
                   </div>
                 )}
                 <div className="form-grid">
+                  {page === 'modify' && (
+                    <label>
+                      Record type *
+                      <select value={editType} onChange={e => setEditType(e.target.value as 'expense' | 'income')}>
+                        <option value="expense">Expense</option>
+                        <option value="income">Income</option>
+                      </select>
+                    </label>
+                  )}
                   <label>
                     Date *
                     <input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} required />
