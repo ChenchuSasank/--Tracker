@@ -1212,3 +1212,43 @@ input:focus, select:focus, textarea:focus { outline: 3px solid #2563eb22; border
   .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 4; border: 0; padding: 0; background: rgba(15, 23, 42, .38); }
   .sidebar { z-index: 6; }
 }
+
+
+/* Transaction colors, record selection and small-screen touch layout. */
+.record-row.income { background: #effaf2; }
+.record-row.expense { background: #fff1f1; }
+.record-row.income:hover { background: #e3f6e8; }
+.record-row.expense:hover { background: #ffe7e7; }
+.record-type-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 64px; border-radius: 999px; padding: 5px 9px; font-size: 10px; font-weight: 700; }
+.record-type-pill.income { color: #166534; background: #d9f5e1; }
+.record-type-pill.expense { color: #b42318; background: #ffe0df; }
+.modify-picker { max-width: 100%; padding: 10px; }
+.modify-entry-list { display: grid; gap: 8px; }
+.modify-entry { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 66px; padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 11px; background: #fff; color: #334155; text-align: left; cursor: pointer; }
+.modify-entry:hover, .modify-entry:focus-visible { border-color: #60a5fa; box-shadow: 0 4px 14px #1d4ed814; outline: none; }
+.modify-entry-details { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.modify-entry-details strong, .modify-entry-details small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modify-entry-details small { color: #64748b; font-size: 11px; }
+.modify-entry-amount { white-space: nowrap; }
+@media (max-width: 760px) {
+  .content { width: 100%; min-width: 0; padding: 18px 12px; }
+  .heading { gap: 10px; }
+  .heading > button, .form-actions > button, .quick button { min-height: 44px; }
+  .panel { min-width: 0; }
+  .table-wrap { width: 100%; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  .table-wrap table { min-width: 680px; }
+  .modify-entry { gap: 8px; padding: 10px; }
+  .modify-entry-details strong { font-size: 11px; }
+  .modify-entry-details small { max-width: 38vw; font-size: 9px; }
+  .modify-entry-amount { font-size: 11px; }
+  .record-type-pill { min-width: 55px; padding: 5px 7px; font-size: 9px; }
+  .currency-picker { min-width: 0; }
+}
+@media (max-width: 420px) {
+  .modify-entry { flex-wrap: wrap; }
+  .modify-entry-details { order: 2; flex-basis: calc(100% - 82px); }
+  .modify-entry-amount { margin-left: auto; }
+  .heading h1 { overflow-wrap: anywhere; }
+  .quick { grid-template-columns: 1fr; }
+  .batch-actions-row { grid-template-columns: 1fr; }
+}
