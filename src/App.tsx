@@ -138,6 +138,7 @@ export default function App() {
     [err, setErr] = useState(''),
     [query, setQuery] = useState(''),
     [selectedCategories, setSelectedCategories] = useState<string[]>([]),
+    [categoryFilterOpen, setCategoryFilterOpen] = useState(false),
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [menu, setMenu] = useState(false),
@@ -1335,7 +1336,7 @@ export default function App() {
                   <Download /> Download CSV
                 </button>
               </div>
-              <section className="panel records">
+              <section className={'panel records ' + (categoryFilterOpen ? 'category-filter-open' : '')}>
                 <div className="filters">
                   <label className="search">
                     <Search />
@@ -1344,7 +1345,7 @@ export default function App() {
                       onChange={e => setQuery(e.target.value)}
                     />
                   </label>
-                  <details className="multi-category-filter">
+                  <details className="multi-category-filter" onToggle={e => setCategoryFilterOpen(e.currentTarget.open)}>
                     <summary title={selectedCategories.length ? selectedCategories.join(', ') : 'All categories'}>
                       {selectedCategories.length === 0
                         ? 'All categories'
