@@ -137,7 +137,7 @@ export default function App() {
     [notice, setNotice] = useState(''),
     [err, setErr] = useState(''),
     [query, setQuery] = useState(''),
-    [category, setCategory] = useState('All categories'),
+    [selectedCategories, setSelectedCategories] = useState<string[]>([]),
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [menu, setMenu] = useState(false),
@@ -403,7 +403,7 @@ export default function App() {
             )
               .toLowerCase()
               .includes(query.toLowerCase()) &&
-            (category === 'All categories' || e.category === category) &&
+            (!selectedCategories.length || selectedCategories.includes(e.category)) &&
             (!from || e.date >= from) &&
             (!to || e.date <= to)
         )
@@ -412,9 +412,9 @@ export default function App() {
           const bDateTime = `${b.date}T${resolveExpenseTime(b) || '00:00'}`;
           return bDateTime.localeCompare(aDateTime);
         }),
-    [items, query, category, from, to]
+    [items, query, selectedCategories, from, to]
   );
-  useEffect(() => { setFetchPage(1); }, [query, category, from, to]);
+  useEffect(() => { setFetchPage(1); }, [query, selectedCategories, from, to]);
   const totalFetchPages = Math.max(1, Math.ceil(shown.length / fetchPageSize));
   const pageShown = shown.slice((fetchPage - 1) * fetchPageSize, fetchPage * fetchPageSize);
   const firstVisibleRecord = shown.length ? (fetchPage - 1) * fetchPageSize + 1 : 0;
@@ -1344,15 +1344,35 @@ export default function App() {
                       onChange={e => setQuery(e.target.value)}
                     />
                   </label>
-                  <select
-                    value={category}
-                    onChange={e => setCategory(e.target.value)}
-                  >
-                    <option>All categories</option>
-                    {Object.keys(cats).map(c => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
+                  <details className="multi-category-filter">
+                    <summary title={selectedCategories.length ? selectedCategories.join(', ') : 'All categories'}>
+                      {selectedCategories.length === 0
+                        ? 'All categories'
+                        : selectedCategories.length <= 2
+                          ? selectedCategories.join(', ')
+                          : selectedCategories.length + ' categories selected'}
+                    </summary>
+                    <div className="multi-category-menu">
+                      <div className="multi-category-actions">
+                        <button type="button" onClick={() => setSelectedCategories(Object.keys(cats))}>Select all</button>
+                        <button type="button" onClick={() => setSelectedCategories([])}>Clear selection</button>
+                      </div>
+                      <div className="multi-category-options">
+                        {Object.keys(cats).map(c => (
+                          <label key={c}>
+                            <input
+                              type="checkbox"
+                              checked={selectedCategories.includes(c)}
+                              onChange={e => setSelectedCategories(current => e.target.checked
+                                ? [...current, c]
+                                : current.filter(selected => selected !== c))}
+                            />
+                            <span>{c}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </details>
                   <label>
                     From{' '}
                     <input
@@ -1374,7 +1394,7 @@ export default function App() {
                     className="link"
                     onClick={() => {
                       setQuery('');
-                      setCategory('All categories');
+                      setSelectedCategories([]);
                       setFrom('');
                       setTo('');
                     }}
