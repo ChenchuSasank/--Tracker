@@ -1322,3 +1322,13 @@ input:focus, select:focus, textarea:focus { outline: 3px solid #2563eb22; border
   .multi-category-filter { flex-basis: 100%; }
   .multi-category-menu { width: 100%; }
 }
+
+
+/* Keep the category checklist above the table and outside the clipped panel. */
+.records.category-filter-open {
+  position: relative;
+  z-index: 30;
+  overflow: visible;
+}
+.category-filter-open .multi-category-filter { z-index: 31; }
+.category-filter-open .multi-category-menu { z-index: 32; }
