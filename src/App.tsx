@@ -590,6 +590,9 @@ export default function App() {
     if (!file) return;
     setErr('');
     setNotice('');
+    let savedCount = 0;
+    let totalToSave = 0;
+    let incomeRowsSkipped = 0;
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -600,6 +603,9 @@ export default function App() {
         const found = Object.entries(row).find(([key]) => aliases.includes(normalize(key)));
         return found?.[1] ?? '';
       };
+      const nonEmptyRows = rows.filter(row =>
+        Object.values(row).some(value => String(value ?? '').trim() !== '')
+      );
       const parseDate = (value: unknown) => {
         if (value instanceof Date && !Number.isNaN(value.getTime())) {
           return [value.getFullYear(), String(value.getMonth() + 1).padStart(2, '0'), String(value.getDate()).padStart(2, '0')].join('-');
@@ -617,8 +623,8 @@ export default function App() {
         const rawType = normalize(String(read(row, ['type', 'recordtype', 'transactiontype']) || 'expense'));
         return rawType.startsWith('inc') || rawType === 'credit' || rawType === 'deposit';
       };
-      const incomeRowsSkipped = rows.filter(isIncomeRow).length;
-      const imported = rows.filter(row => !isIncomeRow(row)).map(row => {
+      incomeRowsSkipped = nonEmptyRows.filter(isIncomeRow).length;
+      const imported = nonEmptyRows.filter(row => !isIncomeRow(row)).map(row => {
         const rawAmount = String(read(row, ['amount', 'value', 'total']) ?? '').replace(/,/g, '').trim();
         const rawCurrency = String(read(row, ['currency', 'currencycode']) || '').trim().toUpperCase();
         const rawTime = read(row, ['time', 'entrytime']);
@@ -632,25 +638,61 @@ export default function App() {
           time,
           category: String(read(row, ['category', 'group']) || '').trim(),
           subCategory: String(read(row, ['subcategory', 'sourcesubcategory', 'source', 'detail']) || '').trim(),
-          amount: String(Number(rawAmount) > 0 ? Number(rawAmount) : ''),
+          amount: Number(rawAmount),
           remarks: String(read(row, ['remarks', 'note', 'description', 'memo']) || '').trim(),
           ...( /^[A-Z]{3}$/.test(rawCurrency) ? { currency: rawCurrency } : {}),
         };
-      }).filter(row => row.date && row.category && row.subCategory && Number(row.amount) > 0);
+      });
+      const invalidRows = imported.filter(row =>
+        !/^\d{4}-\d{2}-\d{2}$/.test(row.date) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.time) ||
+        !row.category ||
+        !row.subCategory ||
+        !Number.isFinite(row.amount) ||
+        row.amount <= 0 ||
+        row.amount > 1000000000000 ||
+        row.remarks.length > 500
+      ).length;
       if (!imported.length) {
-        setErr('No valid rows found. Include Date, Category, Source/Sub-category and a positive Amount.');
+        setErr(incomeRowsSkipped
+          ? 'No expense rows found. Income rows are not imported into this expenses-only tracker.'
+          : 'No expense rows found. Include Date, Category, Source/Sub-category and a positive Amount.');
         return;
       }
-      if (imported.length > 100) {
-        setErr('This file has more than 100 valid rows. Import up to 100 entries at a time.');
+      if (invalidRows) {
+        setErr(invalidRows + ' expense row' + (invalidRows === 1 ? ' has' : 's have') + ' missing or invalid details. No rows were imported. Correct the sheet and try again.');
         return;
       }
-      setBatchRows(imported);
-      setBatchDate(imported[0].date);
-      setNotice('Imported ' + imported.length + ' expense rows.' + (incomeRowsSkipped ? ' Skipped ' + incomeRowsSkipped + ' income rows.' : '') + ' Review them, then choose Save all entries.');
+      totalToSave = imported.length;
+      setSaving(true);
+      for (let start = 0; start < imported.length; start += 100) {
+        const entries = imported.slice(start, start + 100).map(row => ({
+          date: row.date,
+          time: row.time,
+          category: row.category,
+          subCategory: row.subCategory,
+          amount: row.amount,
+          currency: row.currency || currency,
+          remarks: row.remarks,
+        }));
+        await api.post('/api/expenses/batch', { currency, entries });
+        savedCount += entries.length;
+      }
+      await load();
+      setNotice('Imported and saved ' + savedCount + ' expenses to Fetch Data.' + (incomeRowsSkipped ? ' Skipped ' + incomeRowsSkipped + ' income rows.' : ''));
+      go('show');
     } catch {
-      setErr('Could not read this spreadsheet. Use an .xlsx or .csv file with a header row.');
+      if (savedCount) {
+        try { await load(); } catch {}
+        go('show');
+        setErr(savedCount === totalToSave
+          ? savedCount + ' expenses were saved, but Fetch Data could not refresh. Reopen Fetch Data to see them.'
+          : 'Import stopped after ' + savedCount + ' confirmed expenses. Check Fetch Data before retrying to avoid duplicates.');
+      } else {
+        setErr('Could not import the spreadsheet. Use an .xlsx or .csv file with a header row, then try again.');
+      }
     } finally {
+      setSaving(false);
       event.target.value = '';
     }
   }
@@ -1116,7 +1158,7 @@ export default function App() {
                 <div className="batch-entry-list">{batchRows.map((row, index) => <section className="batch-entry-card" key={index}><div className="batch-entry-heading"><strong>Entry {index + 1}</strong>{batchRows.length > 1 && <button type="button" className="batch-remove" onClick={() => setBatchRows(rows => rows.filter((_, i) => i !== index))}><Trash2 size={15}/> Remove</button>}</div><div className="batch-entry-grid"><label className="batch-entry-date">Date *<input type="date" value={row.date} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, date: e.target.value } : item))} required /></label><label>Time *<input type="time" value={row.time} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, time: e.target.value } : item))} required /></label><label>Category *<button type="button" className="secondary batch-picker-trigger" onClick={() => setBatchPicker({ type: 'category', index })}><span>{(() => { const Icon = (categoryIconNames[row.category] && iconChoices[categoryIconNames[row.category]]) || categoryIcons[row.category] || iconChoices[suggestedIconName(row.category)] || Package; return <Icon size={18}/>; })()} {row.category}</span><span>Choose ▾</span></button></label><label>Sub-category *<button type="button" className="secondary batch-picker-trigger" onClick={() => setBatchPicker({ type: 'subcategory', index })}><span>{(() => { const iconName = subcategoryIconNames[row.subCategory]; const Icon = (iconName && iconChoices[iconName]) || subcategoryIcons[row.subCategory] || iconChoices[suggestedIconName(row.subCategory)] || Package; return <Icon size={18}/>; })()} {row.subCategory}</span><span>Choose ▾</span></button></label><label>Amount ({currency}) *<input type="number" min="0.01" step="0.01" placeholder="0.00" value={row.amount} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, amount: e.target.value } : item))} required /></label><label>Remarks (optional)<input type="text" maxLength={500} placeholder="What was this expense for?" value={row.remarks} onChange={e => setBatchRows(rows => rows.map((item, i) => i === index ? { ...item, remarks: e.target.value } : item))} /></label></div></section>)}</div>
                 <div ref={batchEndRef} className="batch-actions-row">
                   <button type="button" className="batch-add-next" onClick={() => setBatchRows(rows => [...rows, newBatchEntry(rows[rows.length - 1]?.date || today())])} disabled={batchRows.length >= 100}><span className="batch-add-plus"><Plus size={24}/></span><strong>Add another entry</strong><small>{batchRows.length} of 100 entries added</small></button>
-                  <label className="import-sheet-control"><input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={importSpreadsheet} /><span><Upload size={18}/> Import Excel / CSV</span><small>Imports rows for review before saving</small></label>
+                  <label className="import-sheet-control"><input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={importSpreadsheet} disabled={saving} /><span><Upload size={18}/> Import Excel / CSV</span><small>Saves expense rows directly to Fetch Data</small></label>
                 </div>
                 <div className="batch-summary"><span>{batchRows.length} {batchRows.length === 1 ? 'entry' : 'entries'} · {new Set(batchRows.map(row => row.date).filter(Boolean)).size} {new Set(batchRows.map(row => row.date).filter(Boolean)).size === 1 ? 'date' : 'dates'}</span><strong>Total: {money(batchRows.reduce((sum, row) => sum + (Number(row.amount) > 0 ? Number(row.amount) : 0), 0))}</strong></div>
                 {err && <p className="error" role="alert">{err}</p>}
