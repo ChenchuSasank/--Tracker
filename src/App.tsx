@@ -42,7 +42,7 @@ type Expense = {
   createdAt?: string;
   type?: 'expense' | 'income';
 };
-type Page = 'dashboard' | 'record' | 'show' | 'modify' | 'reports' | 'quickview' | 'profile';
+type Page = 'dashboard' | 'record' | 'show' | 'modify' | 'edit' | 'reports' | 'quickview' | 'profile';
 const currentTime = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 type BatchEntry = { date: string; time: string; category: string; subCategory: string; amount: string; remarks: string; type: 'expense' | 'income'; currency?: string };
 const newBatchEntry = (date = today(), type: 'expense' | 'income' = 'expense'): BatchEntry => ({ date, time: currentTime(), category: 'Food', subCategory: 'Groceries', amount: '', remarks: '', type });
@@ -179,6 +179,24 @@ export default function App() {
   const [newIcon, setNewIcon] = useState('Package');
   const [iconSearch, setIconSearch] = useState('');
   const [categorySaving, setCategorySaving] = useState(false);
+  useEffect(() => {
+    const pageNames: Page[] = ['dashboard', 'record', 'show', 'modify', 'edit', 'reports', 'quickview', 'profile'];
+    const requested = window.location.hash.slice(1) as Page;
+    const initialPage = pageNames.includes(requested) ? requested : 'dashboard';
+    setPage(initialPage === 'edit' && !editId ? 'modify' : initialPage);
+    window.history.replaceState({ trackerPage: initialPage }, '', window.location.href);
+    const handleBack = (event: PopStateEvent) => {
+      const statePage = (event.state as { trackerPage?: Page } | null)?.trackerPage;
+      const hashPage = window.location.hash.slice(1) as Page;
+      const target = pageNames.includes(statePage as Page) ? statePage as Page : pageNames.includes(hashPage) ? hashPage : 'dashboard';
+      setPage(target === 'edit' && !editId ? 'modify' : target);
+      setMenu(false);
+      setErr('');
+    };
+    window.addEventListener('popstate', handleBack);
+    return () => window.removeEventListener('popstate', handleBack);
+  }, []);
+
   useEffect(() => {
     if (page === 'record' && batchRows.length > 1) {
       batchEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -529,6 +547,7 @@ export default function App() {
     }
   }
   function go(p: Page) {
+    window.history.pushState({ trackerPage: p }, '', `#${p}`);
     setPage(p);
     setMenu(false);
     setErr('');
@@ -549,7 +568,7 @@ export default function App() {
       amount: String(convertAmount(e.amount, e.currency || 'INR').toFixed(2)),
       remarks: e.remarks || '',
     });
-    setPage('modify');
+    go('edit');
     setErr('');
   }
   async function importSpreadsheet(event: React.ChangeEvent<HTMLInputElement>) {
@@ -633,7 +652,7 @@ export default function App() {
       await load();
       setNotice(entries.length + ' entries saved across the selected dates.');
       setBatchRows([newBatchEntry()]);
-      setPage('show');
+      go('show');
     } catch {
       setErr('Could not save the entries. Please try again.');
     } finally {
@@ -661,14 +680,14 @@ export default function App() {
     setSaving(true);
     try {
       const data = { ...form, amount, currency, remarks: form.remarks.trim() };
-      if (page === 'modify' && editId) {
+      if (page === 'edit' && editId) {
         await api.put('/api/expenses/' + encodeURIComponent(editId), data);
         setNotice('Record updated.');
       } else {        await api.post('/api/expenses', data);
         setNotice('Expense recorded.');
       }
       await load();
-      setPage('show');
+      go('show');
       setForm(blank());
       setEditId('');
     } catch {
@@ -852,8 +871,8 @@ export default function App() {
           <FileSpreadsheet /> Fetch Data <b>{items.length}</b>
         </button>
         <button
-          className={page === 'modify' ? 'active' : ''}
-          onClick={() => (items[0] ? edit(items[0]) : go('show'))}
+          className={page === 'modify' || page === 'edit' ? 'active' : ''}
+          onClick={() => go('modify')}
         >
           <Pencil /> Modify Data
         </button>
@@ -870,7 +889,7 @@ export default function App() {
           <p>Track it today. Understand it tomorrow.</p>
         </div>
         <div className="account">
-          <button className="account-profile-link" onClick={() => { setProfileName(profileName || name); setPage('profile'); setMenu(false); setErr(''); }} aria-label="Open profile"><strong>{profileName || name}</strong><small>View profile</small></button>
+          <button className="account-profile-link" onClick={() => { setProfileName(profileName || name); go('profile'); }} aria-label="Open profile"><strong>{profileName || name}</strong><small>View profile</small></button>
           <button
             onClick={async () => {
               await auth.signOut();
@@ -1093,6 +1112,25 @@ export default function App() {
             </>
           )}
           {page === 'modify' && (
+            <>
+              <div className="heading">
+                <div><small>UPDATE YOUR RECORDS</small><h1>Choose a record to modify.</h1><p>Select an income or expense entry to edit its details.</p></div>
+                <button className="secondary" onClick={() => go('show')}>← Back to Fetch Data</button>
+              </div>
+              <section className="panel modify-picker">
+                <div className="modify-entry-list">
+                  {items.length ? items.map(entry => (
+                    <button type="button" className="modify-entry" key={entry.id} onClick={() => edit(entry)}>
+                      <span className={'record-type-pill ' + ((entry.type || 'expense') === 'income' ? 'income' : 'expense')}>{(entry.type || 'expense') === 'income' ? 'Income' : 'Expense'}</span>
+                      <span className="modify-entry-details"><strong>{entry.category} · {entry.subCategory}</strong><small>{entry.date}{resolveExpenseTime(entry) ? ` · ${formatExpenseTime(resolveExpenseTime(entry))}` : ''}{entry.remarks ? ` · ${entry.remarks}` : ''}</small></span>
+                      <strong className="modify-entry-amount">{money(convertAmount(entry.amount, entry.currency || 'INR'))}</strong><Pencil size={17}/>
+                    </button>
+                  )) : <div className="empty"><h3>No records to modify yet.</h3><p>Record an income or expense first, then return here to edit it.</p><button className="primary" onClick={() => go('record')}>Record Data</button></div>}
+                </div>
+              </section>
+            </>
+          )}
+          {page === 'edit' && (
             <>
               <div className="heading">
                 <div>
@@ -1365,8 +1403,8 @@ export default function App() {
                     </thead>
                     <tbody>
                       {pageShown.map(e => (
-                        <tr key={e.id}>
-                          <td>{(e.type || 'expense') === 'income' ? 'Income' : 'Expense'}</td>
+                        <tr key={e.id} className={'record-row ' + ((e.type || 'expense') === 'income' ? 'income' : 'expense')}>
+                          <td><span className={'record-type-pill ' + ((e.type || 'expense') === 'income' ? 'income' : 'expense')}>{(e.type || 'expense') === 'income' ? 'Income' : 'Expense'}</span></td>
                           <td><strong>{e.date}</strong><small className="remark">{formatExpenseTime(resolveExpenseTime(e)) || 'Time not recorded'}</small></td>
                           <td>{e.category}</td>
                           <td>
