@@ -35,7 +35,7 @@ function valid(x: Input) {
     typeof x.subCategory === 'string' &&
     x.subCategory.length > 0 &&
     x.subCategory.length <= 80 &&
-    (x.type === undefined || x.type === 'expense' || x.type === 'income') &&
+    (x.type === undefined || x.type === 'expense') &&
     typeof x.amount === 'number' &&
     Number.isFinite(x.amount) &&
     x.amount > 0 &&
@@ -159,15 +159,28 @@ export const handler = router({
     requireAuth(),
     async ctx => {
       try {
-        const r = await db.list<Expense>(tableFor(ctx.user!.userId), {
-          limit: 500,
-        });
+        const table = tableFor(ctx.user!.userId);
+        if (ctx.query.purgeIncome === '1') {
+          const page = await db.list<Expense>(table, {
+            limit: 500,
+            nextToken: ctx.query.nextToken,
+            appdeploy_system_id: true,
+          });
+          const incomeIds = page.items
+            .filter(item => item.type === 'income')
+            .map(item => item.__appdeploy_ddb_id);
+          if (incomeIds.length) {
+            const deleted = await db.delete(table, incomeIds);
+            if (deleted.some(ok => !ok)) return error('Could not remove every old income record.', 409);
+          }
+          return json({ removed: incomeIds.length, nextToken: page.nextToken || null });
+        }
+        const r = await db.list<Expense>(table, { limit: 500 });
         return json({
-          expenses: r.items.map(e => ({
+          expenses: r.items.filter(e => e.type !== 'income').map(e => ({
             id: e.id,
             date: e.date,
             time: e.time,
-            type: e.type || 'expense',
             category: e.category,
             subCategory: e.subCategory,
             amount: e.amount,
@@ -179,8 +192,8 @@ export const handler = router({
           hasMore: Boolean(r.nextToken),
         });
       } catch (e) {
-        console.error('Expense list failed', e);
-        return error('Unable to load expenses.', 500);
+        console.error('Expense list or cleanup failed', e);
+        return error('Unable to load expense records.', 500);
       }
     },
   ],
@@ -194,7 +207,7 @@ export const handler = router({
       try {
         const now = new Date().toISOString();
         const table = tableFor(ctx.user!.userId);
-        const operations = entries.map(entry => db.tx.add(table, [{ date: entry.date!, time: entry.time || '', category: entry.category!, subCategory: entry.subCategory!, amount: entry.amount!, currency: entry.currency || 'INR', type: entry.type || 'expense', remarks: entry.remarks?.trim() || '', createdAt: now, updatedAt: now }]));
+        const operations = entries.map(entry => db.tx.add(table, [{ date: entry.date!, time: entry.time || '', category: entry.category!, subCategory: entry.subCategory!, amount: entry.amount!, currency: entry.currency || 'INR', type: 'expense', remarks: entry.remarks?.trim() || '', createdAt: now, updatedAt: now }]));
         const results = await db.transact(operations);
         if (results.some(result => !result[0])) return error('Could not save every expense entry.', 500);
         return json({ saved: true, count: results.length, dates: [...new Set(entries.map(entry => entry.date))] }, 201);
@@ -218,7 +231,7 @@ export const handler = router({
         const record: Expense = {
           date: x.date!,
           time: x.time || '',
-          type: x.type || 'expense',
+          type: 'expense',
           category: x.category!,
           subCategory: x.subCategory!,
           amount: x.amount!,
@@ -254,7 +267,7 @@ export const handler = router({
         const record: Expense = {
           date: x.date!,
           time: x.time || '',
-          type: x.type || old.type || 'expense',
+          type: 'expense',
           category: x.category!,
           subCategory: x.subCategory!,
           amount: x.amount!,
